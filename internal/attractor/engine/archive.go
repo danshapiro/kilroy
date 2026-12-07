@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,8 +15,58 @@ import (
 
 type tarFilter func(relPath string, entry fs.DirEntry) bool
 
+func normalizeArchiveRelPath(relPath string) string {
+	rel := filepath.ToSlash(relPath)
+	for strings.HasPrefix(rel, "./") {
+		rel = strings.TrimPrefix(rel, "./")
+	}
+	return rel
+}
+
+func isPriorVisitPath(relPath string) bool {
+	rel := normalizeArchiveRelPath(relPath)
+	if rel == "" || rel == "." {
+		return false
+	}
+	first := rel
+	if idx := strings.IndexByte(rel, '/'); idx >= 0 {
+		first = rel[:idx]
+	}
+	if !strings.HasPrefix(first, "visit_") {
+		return false
+	}
+	suffix := strings.TrimPrefix(first, "visit_")
+	if suffix == "" {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isStageArchiveFile(relPath string) bool {
+	rel := normalizeArchiveRelPath(relPath)
+	if rel == "" || rel == "." {
+		return false
+	}
+	base := path.Base(rel)
+	return base == "stage.tgz" || base == "stage.tgz.tmp"
+}
+
+func isRunArchiveFile(relPath string) bool {
+	rel := normalizeArchiveRelPath(relPath)
+	if rel == "" || rel == "." {
+		return false
+	}
+	base := path.Base(rel)
+	return base == "run.tgz" || base == "run.tgz.tmp"
+}
+
 func isSensitiveCodexStatePath(relPath string) bool {
-	rel := filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
+	rel := normalizeArchiveRelPath(relPath)
 	if rel == "" || rel == "." {
 		return false
 	}
@@ -38,7 +89,10 @@ func isSensitiveCodexStatePath(relPath string) bool {
 }
 
 func includeInStageArchive(rel string, _ fs.DirEntry) bool {
-	if rel == "stage.tgz" || rel == "stage.tgz.tmp" {
+	if isStageArchiveFile(rel) {
+		return false
+	}
+	if isPriorVisitPath(rel) {
 		return false
 	}
 	if isSensitiveCodexStatePath(rel) {
@@ -48,13 +102,14 @@ func includeInStageArchive(rel string, _ fs.DirEntry) bool {
 }
 
 func includeInRunArchive(rel string, _ fs.DirEntry) bool {
-	if rel == "run.tgz" || rel == "run.tgz.tmp" {
+	norm := normalizeArchiveRelPath(rel)
+	if isRunArchiveFile(norm) || isStageArchiveFile(norm) {
 		return false
 	}
-	if rel == "worktree" || strings.HasPrefix(rel, "worktree/") {
+	if norm == "worktree" || strings.HasPrefix(norm, "worktree/") {
 		return false
 	}
-	if isSensitiveCodexStatePath(rel) {
+	if isSensitiveCodexStatePath(norm) {
 		return false
 	}
 	return true
